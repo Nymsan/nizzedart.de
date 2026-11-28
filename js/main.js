@@ -89,10 +89,27 @@ function narrowScale(width, height) {
  */
 function useBoard(board, draft = []) {
   library.source = board;
-  workspace.setSource(board.tiles, draft, parseInt(board.id.slice(0, 8), 16));
+  workspace.setSource(board.tiles, draft, seedOf(board));
+  showSource();
+}
+
+/** The board just saved from what is in play becomes the board in play, with every letter left where it lies. */
+function carryOn(board) {
+  library.source = board;
+  workspace.carryOn(board.tiles, seedOf(board));
+  showSource();
+}
+
+function showSource() {
   library.save();
+  const board = library.source;
   $("#byline").textContent = board.author ? `lavet af ${board.author}` : "";
   renderLists();
+}
+
+/** Makes the letters left over of a board lie the same way each time it is put in play. */
+function seedOf(board) {
+  return parseInt(board.id.slice(0, 8), 16);
 }
 
 /** Like `useBoard`, for when the user picks another board: what they were doing can be had back. */
@@ -119,6 +136,12 @@ async function saveBoard() {
     toast("Sæt nogle bogstaver op på tavlen først.");
     return;
   }
+  // A board that says just what one already does is not saved again: that one is passed on.
+  const same = library.sameAs(tiles);
+  if (same) {
+    await share(same, "den tavle findes allerede – send den videre");
+    return;
+  }
 
   isSaving = true;
   const author = await askAuthor(library.author).finally(() => {
@@ -128,7 +151,7 @@ async function saveBoard() {
 
   const board = library.keep(decodeBoard(encodeBoard({ tiles, author, parentId: library.source.id })), "mine");
   library.author = author;
-  useBoard(board);
+  carryOn(board);
   await share(board, "gemt! send den videre");
 }
 
@@ -144,6 +167,9 @@ async function share(board, heading = "del tavlen") {
 
 /** Put a board saved here in the gallery. Resolves to the board as the gallery lists it, or null if it could not. */
 async function upload(board) {
+  // Never a copy of a board the gallery has: that one it is.
+  const known = library.inGallery(board);
+  if (known?.shortId) return library.addToGallery(board, known.shortId);
   if (!api) return null;
   try {
     const shared = library.addToGallery(board, await api.save(board.code));

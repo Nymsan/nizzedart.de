@@ -7,7 +7,7 @@
 // only the tests with that text in their name.
 
 import { blockerAt, freeXForward, freeXNearest, layoutText, messageText, putAside, readLines, typingSlot } from "../js/board.js";
-import { MAX_TILES, cleanAuthor, decodeBoard, encodeBoard } from "../js/codec.js";
+import { MAX_TILES, cleanAuthor, decodeBoard, encodeBoard, messageKey } from "../js/codec.js";
 import { STORAGE_KEY } from "../js/config.js";
 import { Editor, Pool } from "../js/editor.js";
 import {
@@ -586,6 +586,46 @@ test("library: boards are kept once, and remembered", () => {
   equal(again.titleOf(again.find(board.id)), "A");
 });
 
+test("codec: boards say the same when the same letters are in the same places, the same way up", () => {
+  const tiles = layoutText([{ row: 5, text: "HEJ" }]);
+  const key = messageKey(tiles);
+  equal(messageKey([tile("Q", 0, ROW_MAX, false, true), ...[...tiles].reverse()]), key, "in any order, whatever is left over");
+  assert(messageKey(tiles.map((t, i) => ({ ...t, flip: i === 1 }))) !== key, "a letter turned");
+  assert(messageKey(tiles.map((t, i) => ({ ...t, x: t.x + (i === 2 ? 1 : 0) }))) !== key, "a letter moved");
+  assert(messageKey(tiles.map((t) => ({ ...t, row: t.row + 1 }))) !== key, "a line moved");
+});
+
+test("library: keeps one board of those that say the same, the first, and forgets the copies stored", () => {
+  const board = (author, createdAt, parentId = null) => decodeBoard(encodeBoard({ tiles: layoutText([{ row: 5, text: "HEJ" }]), author, createdAt, parentId }));
+  const [first, copy, later] = [board("Bo", 60000), board("Ann", 120000), board("Cy", 180000, ORIGINAL.id)];
+  const library = new Library(fakeStorage());
+  const kept = library.keep(first, "mine");
+  equal(library.keep(copy, "link"), kept, "a copy is the board kept");
+  equal(library.keep(decodeBoard(encodeBoard({ tiles: ORIGINAL.tiles, author: "Bo" })), "mine"), ORIGINAL, "and a copy of the original is the original");
+  equal(library.sameAs(later.tiles), kept);
+  equal(library.sameAs(layoutText([{ row: 5, text: "NEJ" }])), null);
+
+  const stored = { boards: [later, copy, first, someBoard("B")].map(({ code }) => ({ code, origin: "mine" })) };
+  const storage = fakeStorage({ [STORAGE_KEY]: JSON.stringify(stored) });
+  const again = new Library(storage);
+  equal(again.saved.map((b) => `${messageText(b.tiles)} ${b.author}`), ["HEJ Bo", "B Ann"], "the first HEJ, and B");
+  equal(JSON.parse(storage.getItem(STORAGE_KEY)).boards.length, 2, "the copies are gone from the storage");
+});
+
+test("library: the gallery lists each board once, and not the copies of the original", () => {
+  const board = (author, createdAt) => decodeBoard(encodeBoard({ tiles: layoutText([{ row: 5, text: "HEJ" }]), author, createdAt }));
+  const library = new Library(fakeStorage());
+  const mine = library.keep(board("Cy", 240000), "mine");
+  const originalCopy = encodeBoard({ tiles: ORIGINAL.tiles, author: "Bo", createdAt: 60000 });
+  library.setGallery({ boards: [{ code: originalCopy, id: "orig123" }, { code: board("Bo", 60000).code, id: "first12" }, { code: board("Ann", 120000).code, id: "later12" }] });
+  equal(library.gallery.map((b) => b.shortId), ["first12"], "the first of the copies, and no copy of the original");
+  equal(library.listed.map((b) => b.shortId), ["first12"], "and the one kept here is that board");
+  equal(library.saved, [], "so it is no longer kept here");
+  equal(library.inGallery(mine).shortId, "first12");
+  equal(library.addToGallery(mine, "first12").shortId, "first12", "a copy sent to the gallery is the gallery's board");
+  equal(library.gallery.length, 1);
+});
+
 test("library: a forgotten board can be put back where it was", () => {
   const storage = fakeStorage();
   const library = new Library(storage);
@@ -764,22 +804,42 @@ test("api: asks the gallery's server, and none is asked without an address", asy
 // --- The gallery's server (worker/) ---------------------------------------------------
 
 /** The boards in memory, as the worker's store keeps them in the database. */
+/** As worker/src/store.js keeps the boards, in memory. `hidden`: 0, 1 (by hand) or 2 (a copy). */
 function memoryStore() {
   const rows = [];
+  const messages = new Map();
   return {
     rows,
+    messages,
     findByCode: async (code) => rows.find((row) => row.code === code) ?? null,
-    get: async (id) => rows.find((row) => row.id === id && !row.hidden) ?? null,
+    get: async (id) => rows.find((row) => row.id === id && row.hidden !== 1) ?? null,
+    findByMessage: async (message) => {
+      const row = rows.find((other) => other.id === messages.get(message));
+      return row ? { id: row.id, hidden: row.hidden } : null;
+    },
+    unnoted: async () =>
+      rows
+        .filter((row) => row.hidden === 0 && ![...messages.values()].includes(row.id))
+        .sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : 1))
+        .map(({ id, code }) => ({ id, code })),
+    claim: async (message, id) => {
+      if (!messages.has(message)) messages.set(message, id);
+      return messages.get(message);
+    },
+    markCopy: async (id) => {
+      const row = rows.find((other) => other.id === id);
+      if (row?.hidden === 0) row.hidden = 2;
+    },
     list: async ({ limit, before }) =>
       rows
-        .filter((row) => !row.hidden && row.addedAt < before)
+        .filter((row) => row.hidden === 0 && row.addedAt < before)
         .sort((a, b) => b.addedAt - a.addedAt)
         .slice(0, limit)
         .map(({ id, code, addedAt }) => ({ id, code, addedAt })),
     countSince: async (sender, since) => rows.filter((row) => row.sender === sender && row.addedAt >= since).length,
     insert: async (row) => {
       if (rows.some((other) => other.id === row.id || other.code === row.code)) return false;
-      rows.push({ ...row, hidden: false });
+      rows.push({ ...row, hidden: 0 });
       return true;
     },
   };
@@ -826,12 +886,40 @@ test("worker: refuses what is not a board, and an empty one", async () => {
 test("worker: lists the gallery newest first, a page at a time, without the hidden boards", async () => {
   const { ask, store } = server();
   for (const text of ["A", "B", "C", "D"]) await ask("POST", "/boards", { body: JSON.stringify({ code: boardWith(text) }) });
-  store.rows[1].hidden = true;
+  store.rows[1].hidden = 1;
   const page = await ask("GET", "/boards?limit=2");
   equal(page.body.boards.map((b) => b.id), ["id4aaaa", "id3aaaa"]);
   const rest = await ask("GET", `/boards?limit=2&before=${page.body.next}`);
   equal([rest.body.boards.map((b) => b.id), rest.body.next], [["id1aaaa"], null]);
   equal((await ask("GET", "/boards/id2aaaa")).status, 404, "a hidden board's link no longer works");
+});
+
+test("worker: a board that says what one in the gallery says is not added again: it gets that one's id", async () => {
+  const { ask, store } = server();
+  const tiles = layoutText([{ row: 5, text: "HEJ" }]);
+  const first = await ask("POST", "/boards", { body: JSON.stringify({ code: encodeBoard({ tiles, author: "Bo", createdAt: 60000 }) }) });
+  const extra = [tile("Q", 0, ROW_MAX, false, true)];
+  const copy = encodeBoard({ tiles: [...[...tiles].reverse(), ...extra], author: "Ann", createdAt: 120000, parentId: ORIGINAL.id });
+  const again = await ask("POST", "/boards", { body: JSON.stringify({ code: copy }) });
+  equal([first.status, again.status, again.body.id], [201, 200, first.body.id], "another name, time and leftovers: the same board");
+  equal(store.rows.length, 1);
+  const turned = encodeBoard({ tiles: tiles.map((t, i) => ({ ...t, flip: i === 0 })), author: "Bo" });
+  equal((await ask("POST", "/boards", { body: JSON.stringify({ code: turned }) })).status, 201, "a letter turned is another board");
+
+  store.rows[0].hidden = 1;
+  equal((await ask("POST", "/boards", { body: JSON.stringify({ code: copy }) })).status, 410, "nor does a board taken out come back as a copy");
+});
+
+test("worker: the copies from before are taken out of the gallery, the first one kept, and their links still work", async () => {
+  const { ask, store } = server();
+  const board = (text, author, addedAt) => ({ id: `${text}${author}`.toLowerCase().padEnd(7, "x"), code: encodeBoard({ tiles: layoutText([{ row: 5, text }]), author }), addedAt, sender: null, hidden: 0 });
+  store.rows.push(board("HEJ", "Bo", 3000), board("HEJ", "Ann", 1000), board("NEJ", "Bo", 2000), board("HEJ", "Cy", 4000));
+  const listed = await ask("GET", "/boards");
+  equal(listed.body.boards.map((b) => b.id), ["nejboxx", "hejannx"], "newest first, each once: the first HEJ is kept");
+  equal(store.rows.map((row) => row.hidden), [2, 0, 0, 2]);
+  equal((await ask("GET", "/boards/hejboxx")).body.code, store.rows[0].code, "a copy's link still opens it");
+  const id = (await ask("POST", "/boards", { body: JSON.stringify({ code: store.rows[3].code }) })).body.id;
+  equal(id, "hejannx", "and sent again, it is the board kept");
 });
 
 test("worker: one sender can only add so many boards an hour", async () => {
@@ -845,6 +933,8 @@ test("worker: only the site may call it from a browser", async () => {
   const { ask } = server();
   equal((await ask("GET", "/boards")).headers.get("Access-Control-Allow-Origin"), "https://www.nizzedart.de");
   equal((await ask("GET", "/boards", { origin: "https://elsewhere.example" })).headers.get("Access-Control-Allow-Origin"), null);
+  const elsewhere = await ask("POST", "/boards", { body: JSON.stringify({ code: boardWith("HEJ") }), origin: "https://elsewhere.example" });
+  equal(elsewhere.status, 403, "nor add boards: a page can send a form without being let read the answer");
   const preflight = await ask("OPTIONS", "/boards");
   equal([preflight.status, preflight.headers.get("Access-Control-Allow-Methods")], [204, "GET, POST, OPTIONS"]);
   equal((await ask("DELETE", "/boards/id1aaaa")).status, 404);
@@ -873,7 +963,8 @@ async function openApp({ hash = "", storage = null } = {}) {
   localStorage.removeItem(STORAGE_KEY);
   if (storage) localStorage.setItem(STORAGE_KEY, storage);
   loads += 1;
-  await navigate(`${appPage}?load=${loads}${hash}`);
+  // "local": without the gallery's server, so nothing saved here goes into the real gallery.
+  await navigate(`${appPage}?local&load=${loads}${hash}`);
   await until(() => $("#felt .piece") && $("#galleryList .card"), "the page to start");
 }
 
@@ -1348,6 +1439,7 @@ test("page: an empty board is not saved", async () => {
 
 test("page: saving twice at once saves once", async () => {
   await openApp();
+  tap(onBoard()[0]);
   $("#saveButton").click();
   $("#saveButton").click();
   $("#authorInput").value = "Ann";
@@ -1389,8 +1481,47 @@ test("page: saving asks for a name, and the message becomes the next board", asy
   assert(!/Bygget på|Ny start|begyndte/.test($("#menu").textContent), "no lines about where a board came from");
 });
 
+test("page: saving leaves every letter where it lies, on the board and on the table", async () => {
+  await openApp();
+  $("#removeButton").click();
+  typeText("hej");
+  tap(onBoard()[1]);
+  $("#sortButton").click();
+  const lying = () => $$("#felt .pieces .piece").map((node) => [node, node.dataset.ch, place(node), turned(node), node.classList.contains("on-board")]);
+  const before = lying();
+  const text = boardText();
+  await saveAs("Ann");
+  equal(lying(), before, "the same letters, in the same places, the same way up");
+  $("#shareDialog").close();
+  typeText("a");
+  equal(boardText(), `${text}A`, "typing goes on where it left off");
+});
+
+test("page: a board that says what one already does is not saved again: that one is passed on", async () => {
+  await openApp();
+  $("#saveButton").click();
+  await until(() => $("#shareDialog").open, "the share dialog");
+  assert(!$("#authorDialog").open, "no name asked for");
+  equal($("#shareHeading").textContent, "den tavle findes allerede – send den videre");
+  assert($("#shareLink").value.endsWith(`#b=${ORIGINAL.code}`), "the original's link");
+  $("#shareDialog").close();
+  equal(localCards().length, 0, "nothing saved");
+
+  $("#removeButton").click();
+  typeText("nej");
+  const code = await saveAs("Ann");
+  $("#shareDialog").close();
+  $("#removeButton").click();
+  typeText("nej");
+  $("#saveButton").click();
+  await until(() => $("#shareDialog").open, "the share dialog");
+  assert($("#shareLink").value.endsWith(`#b=${code}`), "the board saved before");
+  equal(localCards().length, 1);
+});
+
 test("page: a reload opens on the original board, and remembers the boards saved", async () => {
   await openApp();
+  tap(onBoard()[0]);
   await saveAs("Ann");
   $("#shareDialog").close();
   $("#removeButton").click();
@@ -1461,6 +1592,7 @@ test("page: another board can be built on, and what was done can be had back", a
 
 test("page: a saved board can be deleted, and undeleted", async () => {
   await openApp();
+  tap(onBoard()[0]);
   await saveAs("Ann");
   $("#shareDialog").close();
   $("#menuButton").click();

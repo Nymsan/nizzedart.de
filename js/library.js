@@ -6,7 +6,7 @@
 // link). Saved boards are stored as their codes.
 
 import { messageText } from "./board.js";
-import { decodeBoard, encodeBoard } from "./codec.js";
+import { decodeBoard, encodeBoard, messageKey } from "./codec.js";
 import { STORAGE_KEY } from "./config.js";
 import { forgetLegacyBoards, importLegacyBoards } from "./legacy.js";
 
@@ -44,6 +44,13 @@ export const ORIGINAL = Object.freeze(
   ),
 );
 
+/** What a board says (see `messageKey`), worked out once for each board. */
+const messages = new WeakMap();
+function messageOf(board) {
+  if (!messages.has(board)) messages.set(board, messageKey(board.tiles));
+  return messages.get(board);
+}
+
 export class Library {
   /** Boards saved ("mine") or opened from a link ("link") in this browser and not in the gallery, newest first. */
   saved = [];
@@ -57,21 +64,36 @@ export class Library {
 
   constructor(storage) {
     this.#storage = storage;
-    this.#load();
+    const droppedCopies = this.#load();
     // What the first version of the site left behind goes, once it is carried over.
-    if (this.#stored() === null && this.saved.length > 0) this.save();
+    if ((this.#stored() === null && this.saved.length > 0) || droppedCopies) this.save();
     if (this.#stored() !== null) forgetLegacyBoards(storage);
   }
 
   /**
    * The boards to list in the gallery, newest first: the shared gallery, and
-   * the boards only this browser knows about. Never the original, which has a
-   * list of its own.
+   * the boards only this browser knows about. Each board once: of boards that
+   * say the same, the gallery's. Never the original, which has a list of its own.
    */
   get listed() {
-    return [...this.saved, ...this.gallery]
-      .filter((board) => board.id !== ORIGINAL.id)
+    const seen = new Set([messageOf(ORIGINAL)]);
+    return [...this.gallery, ...this.saved]
+      .filter((board) => !seen.has(messageOf(board)) && seen.add(messageOf(board)))
       .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /**
+   * The board this browser knows that says just what `tiles` say, letter for
+   * letter, if there is one: the original, the gallery's, or the first one kept here.
+   */
+  sameAs(tiles) {
+    const message = messageKey(tiles);
+    return [ORIGINAL, ...this.gallery, ...[...this.saved].reverse()].find((board) => messageOf(board) === message) ?? null;
+  }
+
+  /** The board in the shared gallery that says what `board` says, if there is one. */
+  inGallery(board) {
+    return this.gallery.find((known) => messageOf(known) === messageOf(board)) ?? null;
   }
 
   find(id) {
@@ -83,9 +105,9 @@ export class Library {
     return board.title ?? (messageText(board.tiles) || "Tom tavle");
   }
 
-  /** Remember a board in this browser, unless it is already known. Returns the known board. */
+  /** Remember a board in this browser, unless it, or one that says the same, is already known. Returns the known board. */
   keep(board, origin) {
-    const known = this.find(board.id);
+    const known = this.find(board.id) ?? this.sameAs(board.tiles);
     if (known) return known;
     const kept = { ...board, origin };
     this.saved.unshift(kept);
@@ -108,24 +130,26 @@ export class Library {
 
   /**
    * Take in the gallery: `{ boards: [{ code, id }] }`, oldest first, `id` being
-   * the short id of its link, if it has one. Unreadable boards are skipped. A
-   * board kept in this browser that is in the gallery now is kept there only,
-   * so it is not listed twice.
+   * the short id of its link, if it has one. Unreadable boards are skipped,
+   * and so are copies: boards that say what the original or an older board
+   * says. A board kept in this browser that is in the gallery now is kept
+   * there only, so it is not listed twice.
    */
   setGallery(data) {
-    const boards = new Map();
+    const boards = new Map([[messageOf(ORIGINAL), ORIGINAL]]);
     for (const record of Array.isArray(data?.boards) ? data.boards : []) {
       try {
         const board = decodeBoard(record.code);
         if (typeof record.id === "string") board.shortId = record.id;
-        boards.set(board.id, board.id === ORIGINAL.id ? ORIGINAL : board);
+        if (!boards.has(messageOf(board))) boards.set(messageOf(board), board);
       } catch {
         // Not a board this version can read.
       }
     }
+    boards.delete(messageOf(ORIGINAL));
     this.gallery = [...boards.values()].reverse();
 
-    const local = this.saved.filter((board) => !boards.has(board.id));
+    const local = this.saved.filter((board) => !boards.has(messageOf(board)));
     if (local.length < this.saved.length) {
       this.saved = local;
       this.save();
@@ -137,14 +161,15 @@ export class Library {
    * listed there, and no longer kept in this browser. Returns the board as listed.
    */
   addToGallery(board, shortId) {
-    let shared = this.gallery.find((known) => known.id === board.id);
+    // The gallery may have had a board that says the same: then it is that one.
+    let shared = this.gallery.find((known) => known.id === board.id || known.shortId === shortId);
     if (!shared) {
       const { origin, ...rest } = board;
       shared = { ...rest, shortId };
       this.gallery.unshift(shared);
     }
     shared.shortId ??= shortId;
-    this.saved = this.saved.filter((known) => known.id !== board.id);
+    this.saved = this.saved.filter((known) => known.id !== board.id && messageOf(known) !== messageOf(shared));
     if (this.source.id === board.id) this.source = shared;
     this.save();
     return shared;
@@ -175,6 +200,7 @@ export class Library {
     }
   }
 
+  /** Read what is stored. Returns true if copies of boards were left out, to be forgotten. */
   #load() {
     let state = null;
     try {
@@ -184,21 +210,27 @@ export class Library {
     }
     if (!state) {
       state = importLegacyBoards(this.#storage, ORIGINAL.id);
-      if (!state) return;
+      if (!state) return false;
     }
 
-    for (const record of Array.isArray(state.boards) ? state.boards : []) {
+    // Oldest first, so that of boards that say the same, the first one made is kept.
+    let dropped = false;
+    for (const record of [...(Array.isArray(state.boards) ? state.boards : [])].reverse()) {
       try {
         const board = decodeBoard(record.code);
-        if (this.find(board.id)) continue;
+        if (this.find(board.id) || this.sameAs(board.tiles)) {
+          dropped = true;
+          continue;
+        }
         const origin = record.origin === "link" ? "link" : "mine";
         const title = typeof record.title === "string" ? record.title : undefined;
-        this.saved.push({ ...board, origin, title });
+        this.saved.unshift({ ...board, origin, title });
       } catch {
         // Skip boards this version cannot read.
       }
     }
 
     this.author = typeof state.author === "string" ? state.author : "";
+    return dropped;
   }
 }

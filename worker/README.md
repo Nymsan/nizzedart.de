@@ -47,6 +47,8 @@ if the site grows a lot.
   `1`. Its link stops working too. Set it back to `0` to restore it. You can
   also run this in the **Console** tab:
   `UPDATE boards SET hidden = 1 WHERE id = 'k3x9q2m';`
+  (`hidden = 2` is a copy of another board, which the server takes out of the
+  gallery by itself; its link still works.)
 - **Find a board from its link:** the id is the part after `#`.
 - **See what the Worker does:** **Workers & Pages → nizzedart → Logs**
   (switch on *Workers Logs* the first time) and **Metrics**.

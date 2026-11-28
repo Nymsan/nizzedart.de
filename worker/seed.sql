@@ -1,3 +1,7 @@
+-- Boards taken out: sent to the gallery by the site's tests on 2026-11-28,
+-- before the tests kept to themselves.
+UPDATE boards SET hidden = 1 WHERE id IN ('55vrs78', 'd3fmt9e', '63x82zz');
+
 -- The boards that were in the gallery before it moved to this database
 -- (data/boards.json). Run on every deploy: a board already there is left as it is.
 

@@ -123,6 +123,46 @@ export class Workspace {
     this.#render({ touched: false });
   }
 
+  /**
+   * The board just saved from what is in play, `tiles` as `result` gave them,
+   * becomes the board in play, with every letter left where it lies: the same
+   * letters, not new ones in their places, so nothing moves.
+   */
+  carryOn(tiles, seed) {
+    const board = this.#composer.tiles;
+    const left = [...this.#pool.leftovers];
+    const ids = new Pool(tiles).tiles.map((tile) => tile.id);
+    const draft = [];
+    const was = new Map();
+    for (const [i, tile] of tiles.entries()) {
+      // The letters up on the board come first, in order; the leftovers are matched by letter.
+      const old = tile.loose ? left.splice(left.findIndex((other) => other.ch === tile.ch), 1)[0] : board[i];
+      if (!old || old.ch !== tile.ch) {
+        this.setSource(tiles, [], seed);
+        return;
+      }
+      was.set(ids[i], tile.loose ? old.id : old.src);
+      if (!tile.loose) draft.push({ src: ids[i], x: old.x, row: old.row, flip: old.flip });
+      else if (old.table) draft.push({ src: ids[i], tx: old.table.x, ty: old.table.y, flip: old.table.flip });
+    }
+    // The letters keep their drawings, under their new names.
+    const nodes = new Map();
+    for (const [id, old] of was) {
+      const node = this.#nodes.get(old);
+      if (!node) continue;
+      node.dataset.id = id;
+      nodes.set(id, node);
+      this.#nodes.delete(old);
+    }
+    for (const node of this.#nodes.values()) node.remove();
+    this.#nodes = nodes;
+    // And the next letter typed goes where it would have gone.
+    const [sorted, cursor] = [this.#tableSorted, { ...this.#composer.cursor }];
+    this.setSource(tiles, draft, seed);
+    this.#tableSorted = sorted;
+    this.#composer.cursor = cursor;
+  }
+
   get isEmpty() {
     return this.#composer.tiles.length === 0;
   }

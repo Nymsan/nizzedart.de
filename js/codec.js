@@ -65,6 +65,19 @@ export function encodeBoard({ tiles, author = "", createdAt = Date.now(), parent
   return toBase64Url(bytes);
 }
 
+/**
+ * What a board says, letter for letter: the letters up on it, where they are
+ * and which way up. Two boards that say the same are the same board, whoever
+ * made them and when, and however the letters left over lie.
+ */
+export function messageKey(tiles) {
+  return tiles
+    .filter((tile) => !tile.loose)
+    .map(({ ch, x, row, flip }) => `${ch}${flip ? "^" : ""}${x}.${row}`)
+    .sort()
+    .join(" ");
+}
+
 /** Read a code back into a board. Throws on anything that is not a valid board. */
 export function decodeBoard(code) {
   if (typeof code !== "string" || !CODE_PATTERN.test(code)) throw new Error("Ugyldig tavlekode");
