@@ -91,8 +91,11 @@
   <dialog id="authorDialog" class="dialog" aria-labelledby="authorHeading">
     <form method="dialog">
       <h2 id="authorHeading">hvem har skrevet den?</h2>
-      <label for="authorInput">Navn</label>
-      <input id="authorInput" type="text" maxlength="40" autocomplete="nickname" placeholder="Dit navn" required>
+      <!-- No "navn" or "name" here: browsers take a field that says so for an address or a
+           card form, and offer to fill it in. The site fills in the name last used itself. -->
+      <label for="authorInput">skrevet af</label>
+      <input id="authorInput" type="text" maxlength="40" autocomplete="off" placeholder="fx Marianne" spellcheck="false"
+        data-1p-ignore data-lpignore="true" data-form-type="other" required>
       <div class="dialog-actions">
         <button id="authorCancelButton" class="pill pill-text" type="button">annullér</button>
         <button class="pill pill-text pill-solid" value="save">gem</button>
