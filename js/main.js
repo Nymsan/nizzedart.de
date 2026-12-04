@@ -128,7 +128,7 @@ function onWorkspaceChange() {
   $("#stage").classList.toggle("is-board-as-original", workspace.isAsOriginal);
 }
 
-/** Save what is on the board as a new board, and offer to pass it on. */
+/** Save what is on the board as a new board, and pass it on: or only the one, or only the other. */
 async function saveBoard() {
   if (isSaving) return;
   const tiles = workspace.result();
@@ -144,16 +144,35 @@ async function saveBoard() {
   }
 
   isSaving = true;
-  const author = await askAuthor(library.author).finally(() => {
+  const answer = await askAuthor(library.author).finally(() => {
     isSaving = false;
   });
-  if (author === null) return;
+  if (answer === null) return;
 
-  const board = library.keep(decodeBoard(encodeBoard({ tiles, author, parentId: library.source.id })), "mine");
+  const { author, choice } = answer;
   library.author = author;
+  const made = decodeBoard(encodeBoard({ tiles, author, parentId: library.source.id }));
+  if (choice === "share") {
+    // Only its link: it is not kept here, nor sent to the gallery, and the board in play stays as it is.
+    library.save();
+    showShareDialog(made, { title: library.titleOf(made), heading: "del tavlen", note: "Den er ikke gemt, og kommer ikke i galleriet." });
+    return;
+  }
+
+  const board = library.keep(made, "mine");
   carryOn(board);
-  await share(board, "gemt! send den videre");
+  if (choice === "both") {
+    await share(board, "gemt! send den videre");
+    return;
+  }
+  if (!api) {
+    toast("Tavlen er gemt.");
+    return;
+  }
+  toast((await upload(board)) ? "Tavlen er gemt i galleriet." : NOT_UPLOADED);
 }
+
+const NOT_UPLOADED = "Den kom ikke med i galleriet lige nu. Siden prøver igen, næste gang den åbnes.";
 
 /** Show a board's link. A board saved here goes into the gallery first, if it can, to have its short link. */
 async function share(board, heading = "del tavlen") {
@@ -161,7 +180,7 @@ async function share(board, heading = "del tavlen") {
   showShareDialog(shown, {
     title: library.titleOf(shown),
     heading,
-    notUploaded: Boolean(api) && shown.origin === "mine",
+    note: api && shown.origin === "mine" ? NOT_UPLOADED : "",
   });
 }
 

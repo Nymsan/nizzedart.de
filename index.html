@@ -88,7 +88,7 @@
     </details>
   </aside>
 
-  <dialog id="authorDialog" class="dialog" aria-labelledby="authorHeading">
+  <dialog id="authorDialog" class="dialog dialog-author" aria-labelledby="authorHeading">
     <form method="dialog">
       <h2 id="authorHeading">hvem har skrevet den?</h2>
       <!-- No "navn" or "name" here: browsers take a field that says so for an address or a
@@ -96,9 +96,12 @@
       <label for="authorInput">skrevet af</label>
       <input id="authorInput" type="text" maxlength="40" autocomplete="off" placeholder="fx Marianne" spellcheck="false"
         data-1p-ignore data-lpignore="true" data-form-type="other" required>
-      <div class="dialog-actions">
+      <!-- Enter in the name is "gem og del" (js/dialogs.js). -->
+      <div class="dialog-actions dialog-choices">
+        <button class="pill pill-text" value="share">kun del</button>
+        <button class="pill pill-text" value="save">kun gem</button>
+        <button id="saveShareButton" class="pill pill-text pill-solid" value="both">gem og del</button>
         <button id="authorCancelButton" class="pill pill-text" type="button">annullér</button>
-        <button class="pill pill-text pill-solid" value="save">gem</button>
       </div>
     </form>
   </dialog>
@@ -116,7 +119,7 @@
       </div>
       <p class="dialog-note">Den, der åbner linket, får tavlen og kan bygge videre på den.</p>
 
-      <p id="uploadNote" class="dialog-note" hidden>Den kom ikke med i galleriet lige nu. Siden prøver igen, næste gang den åbnes.</p>
+      <p id="shareNote" class="dialog-note" hidden></p>
 
       <div class="dialog-actions">
         <button id="nativeShareButton" class="pill pill-text" type="button" hidden>del …</button>

@@ -836,6 +836,38 @@ button {
   margin-top: 6px;
 }
 
+.dialog-author {
+  width: min(92vw, 460px);
+}
+
+/* The three ways on to the right, and "annullér" to the left: on a phone, under them. */
+.dialog-choices {
+  flex-wrap: wrap;
+}
+
+#authorCancelButton {
+  order: -1;
+  margin-right: auto;
+}
+
+@media (max-width: 480px) {
+  .dialog-choices {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.25fr;
+    gap: 6px;
+  }
+
+  .dialog-choices .pill {
+    padding-inline: 4px;
+  }
+
+  #authorCancelButton {
+    order: 0;
+    grid-column: 1;
+    margin: 0;
+  }
+}
+
 .dialog-note {
   margin: 0;
   font-weight: 500;

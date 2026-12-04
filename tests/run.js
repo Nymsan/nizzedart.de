@@ -1026,7 +1026,7 @@ async function saveAs(name) {
   $("#saveButton").click();
   await until(() => $("#authorDialog").open, "the name dialog");
   $("#authorInput").value = name;
-  $("#authorDialog button[value=save]").click();
+  $("#authorDialog button[value=both]").click();
   await until(() => $("#shareDialog").open, "the share dialog");
   return new URL($("#shareLink").value).hash.slice(3);
 }
@@ -1443,7 +1443,7 @@ test("page: saving twice at once saves once", async () => {
   $("#saveButton").click();
   $("#saveButton").click();
   $("#authorInput").value = "Ann";
-  $("#authorDialog button[value=save]").click();
+  $("#authorDialog button[value=both]").click();
   await until(() => $("#shareDialog").open, "the share dialog");
   equal(localCards().length, 1);
 });
@@ -1470,7 +1470,7 @@ test("page: saving asks for a name, and the message becomes the next board", asy
 
   equal($("#shareHeading").textContent, "gemt! send den videre");
   assert($("#shareLink").value.endsWith(`#b=${code}`), "without the gallery's server, the long link");
-  assert($("#uploadNote").hidden, "and no word of uploading, with no server to upload to");
+  assert($("#shareNote").hidden, "and no word of uploading, with no server to upload to");
   $("#shareDialog").close();
 
   equal([onBoard().length, onTable().length, boardText()], [3, 58, "NEJ"], "the new board is in play");
@@ -1495,6 +1495,46 @@ test("page: saving leaves every letter where it lies, on the board and on the ta
   $("#shareDialog").close();
   typeText("a");
   equal(boardText(), `${text}A`, "typing goes on where it left off");
+});
+
+test("page: a board can be only shared: its link, and nothing saved", async () => {
+  await openApp();
+  $("#removeButton").click();
+  typeText("nej");
+  $("#saveButton").click();
+  await until(() => $("#authorDialog").open, "the name dialog");
+  $("#authorInput").value = "Ann";
+  $("#authorDialog button[value=share]").click();
+  await until(() => $("#shareDialog").open, "the share dialog");
+  const board = decodeBoard(new URL($("#shareLink").value).hash.slice(3));
+  equal([messageText(board.tiles), board.author, board.parentId], ["NEJ", "Ann", ORIGINAL.id]);
+  assert(!$("#shareNote").hidden && $("#shareNote").textContent.includes("ikke gemt"));
+  $("#shareDialog").close();
+  equal([localCards().length, $("#byline").textContent], [0, "lavet af Marianne"], "nothing saved, and the board in play is as it was");
+  equal(JSON.parse(localStorage.getItem(STORAGE_KEY)).author, "Ann", "the name is remembered for next time");
+});
+
+test("page: a board can be only saved, and Enter in the name saves and shares", async () => {
+  await openApp();
+  $("#removeButton").click();
+  typeText("nej");
+  $("#saveButton").click();
+  await until(() => $("#authorDialog").open, "the name dialog");
+  $("#authorInput").value = "Ann";
+  $("#authorDialog button[value=save]").click();
+  await until(() => $("#toast").textContent.includes("gemt"), "word that it is saved");
+  assert(!$("#shareDialog").open, "no link shown");
+  equal([localCards().length, $("#byline").textContent], [1, "lavet af Ann"]);
+
+  typeText("s");
+  await until(() => {
+    if (!$("#authorDialog").open) $("#saveButton").click();
+    return $("#authorDialog").open;
+  }, "the name dialog again");
+  $("#authorInput").dispatchEvent(new (win().KeyboardEvent)("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await until(() => $("#shareDialog").open, "the share dialog");
+  equal($("#shareHeading").textContent, "gemt! send den videre");
+  equal(localCards().length, 2);
 });
 
 test("page: a board that says what one already does is not saved again: that one is passed on", async () => {
